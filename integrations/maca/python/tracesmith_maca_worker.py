@@ -7,6 +7,12 @@ import logging
 from vllm_step_metadata import RequestAliases, step_metadata
 from pathlib import Path
 
+observer = None
+if os.environ.get('MACA_CAPTURE_TRITON_KERNEL'):
+    from triton_autotune import AutotuneObserver
+
+    observer = AutotuneObserver(os.environ['MACA_CAPTURE_TRITON_KERNEL'])
+
 
 def start_worker_capture(worker, library, prefix):
     if getattr(worker, '_maca_capture_used', False):
@@ -46,6 +52,12 @@ def start_worker_capture(worker, library, prefix):
     worker._maca_capture_used = True
     if lib.maca_capture_start(os.fsencode(prefix)):
         raise RuntimeError('MCPTI capture start failed; use only one MCPTI subscriber')
+    if observer is not None:
+        try:
+            observer.start(lib, prefix, rank)
+        except Exception:
+            lib.maca_capture_stop()
+            raise
     state = {
         'library': lib,
         'original': original,
@@ -95,6 +107,8 @@ def stop_worker_capture(worker):
     import torch
 
     state = worker._maca_capture_state
+    if observer is not None:
+        observer.library = None
     worker.model_runner.execute_model = state['original']
     try:
         try:
