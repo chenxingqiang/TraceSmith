@@ -3,12 +3,14 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as N
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'integrations/maca/python'))
 
 
 @unittest.skipUnless(shutil.which('g++'), 'C++ compiler unavailable')
@@ -102,3 +104,23 @@ class CollectorLifecycleTests(unittest.TestCase):
 
     def test_failed_unsubscribe_can_be_retried(self):
         self.run_case('unsubscribe_failure')
+
+    def test_request_annotations_fit_collector_field_limit(self):
+        from vllm_step_metadata import RequestAliases, step_metadata
+
+        for count in (64, 65):
+            with self.subTest(count=count):
+                tokens = {str(i): 1 for i in range(count)}
+                new = [N(req_id=key, num_prompt_tokens=1, num_computed_tokens=0) for key in tokens]
+                scheduler = N(
+                    num_scheduled_tokens=tokens,
+                    total_num_scheduled_tokens=count,
+                    scheduled_new_reqs=new,
+                    scheduled_cached_reqs=N(req_ids=[], num_computed_tokens=[]),
+                )
+                metadata = step_metadata(
+                    scheduler, N(requests={}), request_aliases=RequestAliases()
+                )
+                metadata['vllm.step'] = 1
+                data = ''.join(f'{key}\t{value}\n' for key, value in metadata.items())
+                self.run_case('annotations', stdin=data)
