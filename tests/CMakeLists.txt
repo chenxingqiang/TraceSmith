@@ -56,3 +56,17 @@ if(TRACESMITH_ENABLE_TRACY)
     
     gtest_discover_tests(tracesmith_tracy_tests)
 endif()
+
+# MCPTIProfiler tests with stubbed MCPTI entry points (needs SDK headers, no GPU)
+if(TRACESMITH_ENABLE_MACA)
+    add_executable(tracesmith_mcpti_tests
+        test_mcpti_profiler.cpp
+        ${PROJECT_SOURCE_DIR}/src/capture/mcpti_profiler.cpp
+    )
+    target_include_directories(tracesmith_mcpti_tests SYSTEM PRIVATE
+        ${MACA_ROOT}/include ${MACA_ROOT}/include/mcr ${MACA_ROOT}/include/mcpti
+    )
+    target_compile_definitions(tracesmith_mcpti_tests PRIVATE TRACESMITH_ENABLE_MACA)
+    target_link_libraries(tracesmith_mcpti_tests PRIVATE GTest::gtest_main)
+    gtest_discover_tests(tracesmith_mcpti_tests)
+endif()
