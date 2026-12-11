@@ -162,7 +162,9 @@ bool MCPTIProfiler::initialize(const ProfilerConfig& config) {
     
     // Set default enabled activities
     enabled_activities_ = {
-        MCPTI_ACTIVITY_KIND_KERNEL,
+        // KERNEL may serialize kernel launches (see mcpti_type.h);
+        // CONCURRENT_KERNEL records them without changing concurrency.
+        MCPTI_ACTIVITY_KIND_CONCURRENT_KERNEL,
         MCPTI_ACTIVITY_KIND_MEMCPY,
         MCPTI_ACTIVITY_KIND_MEMSET,
         MCPTI_ACTIVITY_KIND_SYNCHRONIZATION
@@ -220,6 +222,7 @@ bool MCPTIProfiler::startCapture() {
     }
     events_captured_ = 0;
     events_dropped_ = 0;
+    activity_error_ = false;
     
     // Enable activity kinds
     for (auto kind : enabled_activities_) {
@@ -244,18 +247,22 @@ bool MCPTIProfiler::stopCapture() {
     
     capturing_ = false;
     
-    // Flush all activity buffers
-    MCPTI_CALL(mcptiActivityFlushAll(MCPTI_ACTIVITY_FLAG_FLUSH_FORCED));
-    
-    // Disable activity kinds
+    // Run every shutdown step even if an earlier one fails, so that a failed
+    // flush does not leave activities and callbacks enabled.
+    auto check = [this](MCptiResult status) {
+        if (status != MCPTI_SUCCESS) {
+            activity_error_ = true;
+            const char* error = "unknown";
+            mcptiGetResultString(status, &error);
+            std::cerr << "MCPTI: Capture shutdown failed: " << error << std::endl;
+        }
+    };
+    check(mcptiActivityFlushAll(MCPTI_ACTIVITY_FLAG_FLUSH_FORCED));
     for (auto kind : enabled_activities_) {
-        MCPTI_CALL_VOID(mcptiActivityDisable(kind));
+        check(mcptiActivityDisable(kind));
     }
-    
-    // Disable callback domain
-    MCPTI_CALL_VOID(mcptiEnableDomain(0, subscriber_, MCPTI_CB_DOMAIN_RUNTIME_API));
-    
-    return true;
+    check(mcptiEnableDomain(0, subscriber_, MCPTI_CB_DOMAIN_RUNTIME_API));
+    return !activity_error_;
 #else
     return false;
 #endif
@@ -390,19 +397,35 @@ void MCPTIAPI MCPTIProfiler::bufferCompleted(MCcontext ctx, uint32_t streamId,
     
     // Process all activities in the buffer
     MCpti_Activity* record = nullptr;
-    MCptiResult status;
+    // An empty buffer has no records to iterate.
+    MCptiResult status = MCPTI_ERROR_MAX_LIMIT_REACHED;
     
-    while ((status = mcptiActivityGetNextRecord(buffer, validSize, &record)) 
+    while (validSize > 0 && (status = mcptiActivityGetNextRecord(buffer, validSize, &record))
            == MCPTI_SUCCESS) {
         instance_->processActivity(record);
     }
     
     if (status != MCPTI_ERROR_MAX_LIMIT_REACHED) {
+        instance_->activity_error_ = true;
         const char* errstr;
         mcptiGetResultString(status, &errstr);
         std::cerr << "MCPTI: Error processing activity buffer: " << errstr << std::endl;
     }
     
+    // The SDK resets the dropped-record count on every query. An empty buffer
+    // is queried too: it may be empty because all of its records were dropped.
+    size_t dropped = 0;
+    status = mcptiActivityGetNumDroppedRecords(ctx, streamId, &dropped);
+    if (status == MCPTI_SUCCESS) {
+        instance_->events_dropped_ += dropped;
+    } else {
+        // The number of dropped records is unknown; stopCapture() reports failure.
+        instance_->activity_error_ = true;
+        const char* error = "unknown";
+        mcptiGetResultString(status, &error);
+        std::cerr << "MCPTI: Cannot query dropped records: " << error << std::endl;
+    }
+
     // Free the buffer
     free(buffer);
 }
@@ -453,18 +476,20 @@ void MCPTIAPI MCPTIProfiler::callbackHandler(void* userdata,
 //==============================================================================
 
 void MCPTIProfiler::processActivity(MCpti_Activity* record) {
+    // Record layouts of MACA SDK 3.8.4. The fields they add over the older
+    // layouts (graph, channel and cluster information) are not exported yet.
     switch (record->kind) {
         case MCPTI_ACTIVITY_KIND_KERNEL:
         case MCPTI_ACTIVITY_KIND_CONCURRENT_KERNEL:
-            processKernelActivity((MCpti_ActivityKernel4*)record);
+            processKernelActivity((MCpti_ActivityKernel8*)record);
             break;
             
         case MCPTI_ACTIVITY_KIND_MEMCPY:
-            processMemcpyActivity((MCpti_ActivityMemcpy*)record);
+            processMemcpyActivity((MCpti_ActivityMemcpy5*)record);
             break;
             
         case MCPTI_ACTIVITY_KIND_MEMSET:
-            processMemsetActivity((MCpti_ActivityMemset*)record);
+            processMemsetActivity((MCpti_ActivityMemset4*)record);
             break;
             
         case MCPTI_ACTIVITY_KIND_SYNCHRONIZATION:
@@ -477,7 +502,7 @@ void MCPTIProfiler::processActivity(MCpti_Activity* record) {
     }
 }
 
-void MCPTIProfiler::processKernelActivity(const MCpti_ActivityKernel4* kernel) {
+void MCPTIProfiler::processKernelActivity(const MCpti_ActivityKernel8* kernel) {
     // Get thread ID from correlation map
     uint32_t thread_id = 0;
     {
@@ -531,7 +556,7 @@ void MCPTIProfiler::processKernelActivity(const MCpti_ActivityKernel4* kernel) {
     addEvent(std::move(complete_event));
 }
 
-void MCPTIProfiler::processMemcpyActivity(const MCpti_ActivityMemcpy* memcpy) {
+void MCPTIProfiler::processMemcpyActivity(const MCpti_ActivityMemcpy5* memcpy) {
     // Get thread ID from correlation map
     uint32_t thread_id = 0;
     {
@@ -592,7 +617,7 @@ void MCPTIProfiler::processMemcpyActivity(const MCpti_ActivityMemcpy* memcpy) {
     addEvent(std::move(event));
 }
 
-void MCPTIProfiler::processMemsetActivity(const MCpti_ActivityMemset* memset) {
+void MCPTIProfiler::processMemsetActivity(const MCpti_ActivityMemset4* memset) {
     // Get thread ID from correlation map
     uint32_t thread_id = 0;
     {
