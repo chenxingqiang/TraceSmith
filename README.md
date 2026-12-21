@@ -638,6 +638,8 @@ TraceSmith supports MetaX GPUs (C500, C550, etc.) using the MCPTI (MACA Profilin
 
 > 📖 **Full documentation**: See [docs/MACA_PROFILING.md](docs/MACA_PROFILING.md) for detailed setup and usage guide.
 
+> 🔬 **Extended capture**: CPU API spans, operation markers, vLLM worker capture and Triton autotune tracing are described in [docs/MACA_EXTENDED_CAPTURE.md](docs/MACA_EXTENDED_CAPTURE.md).
+
 **Tested Hardware:**
 
 | GPU | Memory | Compute Units | Driver | Status |

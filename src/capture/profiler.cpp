@@ -153,7 +153,7 @@ PlatformType detectPlatform() {
         return PlatformType::MACA;
     }
 #endif
-    
+
 #ifdef TRACESMITH_ENABLE_METAL
     if (isMetalAvailable()) {
         return PlatformType::Metal;

@@ -27,6 +27,9 @@ option(TRACESMITH_ENABLE_CUDA "Enable CUDA/CUPTI support" OFF)
 option(TRACESMITH_ENABLE_ROCM "Enable ROCm support" OFF)
 option(TRACESMITH_ENABLE_METAL "Enable Metal support" OFF)
 option(TRACESMITH_ENABLE_MACA "Enable MetaX MACA/MCPTI support" OFF)
+option(TRACESMITH_ENABLE_MACA_CAPTURE "Build the extended MACA capture collector and tools" OFF)
+option(TRACESMITH_BUILD_MACA_COLLECTOR "Build the MACA capture collector (needs the MACA SDK)" OFF)
+option(TRACESMITH_BUILD_MACA_TESTS "Build MACA capture tests (no SDK required)" OFF)
 option(TRACESMITH_ENABLE_ASCEND "Enable Huawei Ascend/CANN support" OFF)
 option(TRACESMITH_ENABLE_TRACY "Enable Tracy Profiler integration" ON)
 option(TRACESMITH_USE_LIBUNWIND "Use libunwind for call stack capture" ON)
@@ -230,6 +233,24 @@ add_subdirectory(src/state)
 add_subdirectory(src/replay)
 add_subdirectory(src/cluster)
 
+# Extended MACA capture. The collector (integrations/maca/collector) writes a
+# JSONL capture; the Python tools in tools/metax validate and export it to
+# Perfetto. There is no C++ exporter and the core tracesmith library is not
+# modified, so this coexists with the built-in MCPTI backend (TRACESMITH_ENABLE_MACA).
+if(TRACESMITH_ENABLE_MACA_CAPTURE)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "TRACESMITH_ENABLE_MACA_CAPTURE is only supported on Linux")
+    endif()
+    if(TRACESMITH_BUILD_MACA_TESTS)
+        enable_testing()
+    endif()
+    add_subdirectory(integrations/maca)
+elseif(TRACESMITH_BUILD_MACA_COLLECTOR OR TRACESMITH_BUILD_MACA_TESTS)
+    message(FATAL_ERROR
+        "TRACESMITH_BUILD_MACA_COLLECTOR and TRACESMITH_BUILD_MACA_TESTS require "
+        "TRACESMITH_ENABLE_MACA_CAPTURE")
+endif()
+
 # Tracy integration
 if(TRACESMITH_ENABLE_TRACY)
     add_subdirectory(src/tracy)
@@ -306,6 +327,7 @@ endif()
 message(STATUS "  ROCm support:   ${TRACESMITH_ENABLE_ROCM}")
 message(STATUS "  Metal support:  ${TRACESMITH_ENABLE_METAL}")
 message(STATUS "  MACA support:   ${TRACESMITH_ENABLE_MACA}")
+message(STATUS "  MACA capture:   ${TRACESMITH_ENABLE_MACA_CAPTURE}")
 message(STATUS "  Ascend support: ${TRACESMITH_ENABLE_ASCEND}")
 message(STATUS "  Tracy support:  ${TRACESMITH_ENABLE_TRACY}")
 message(STATUS "  Perfetto SDK:   ${TRACESMITH_USE_PERFETTO_SDK}")

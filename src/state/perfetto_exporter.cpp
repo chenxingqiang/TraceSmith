@@ -6,6 +6,33 @@
 
 namespace tracesmith {
 
+namespace {
+
+// Event names, counter names and metadata come from user code and may contain
+// characters that are not valid inside a JSON string.
+std::string escapeJson(const std::string& value) {
+    std::ostringstream out;
+    for (unsigned char c : value) {
+        switch (c) {
+            case '"':  out << "\\\""; break;
+            case '\\': out << "\\\\"; break;
+            case '\n': out << "\\n"; break;
+            case '\r': out << "\\r"; break;
+            case '\t': out << "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    out << "\\u" << std::hex << std::setw(4) << std::setfill('0')
+                        << static_cast<unsigned>(c) << std::dec;
+                } else {
+                    out << static_cast<char>(c);
+                }
+        }
+    }
+    return out.str();
+}
+
+} // namespace
+
 bool PerfettoExporter::exportToFile(const std::vector<TraceEvent>& events, const std::string& output_file) {
     return exportToFile(events, {}, output_file);
 }
@@ -108,7 +135,7 @@ void PerfettoExporter::writeEvent(std::ostream& out, const TraceEvent& event, bo
     first = false;
     
     out << "    {\n";
-    out << "      \"name\": \"" << event.name << "\",\n";
+    out << "      \"name\": \"" << escapeJson(event.name) << "\",\n";
     out << "      \"cat\": \"" << getEventCategory(event.type) << "\",\n";
     out << "      \"ph\": \"" << getEventPhase(event.type) << "\",\n";
     out << "      \"ts\": " << eventToMicroseconds(event.timestamp) << ",\n";
@@ -191,7 +218,7 @@ void PerfettoExporter::writeCounterTrackMetadata(std::ostream& out, const std::v
         out << "      \"pid\": " << counter_pid << ",\n";
         out << "      \"tid\": " << counter_tid << ",\n";
         out << "      \"args\": {\n";
-        out << "        \"name\": \"" << name << "\"\n";
+        out << "        \"name\": \"" << escapeJson(name) << "\"\n";
         out << "      }\n";
         out << "    }";
         
@@ -217,18 +244,18 @@ void PerfettoExporter::writeCounterEvents(std::ostream& out, const std::vector<C
         first = false;
         
         out << "    {\n";
-        out << "      \"name\": \"" << counter.counter_name << "\",\n";
+        out << "      \"name\": \"" << escapeJson(counter.counter_name) << "\",\n";
         out << "      \"cat\": \"counter\",\n";
         out << "      \"ph\": \"C\",\n"; // Counter event
         out << "      \"ts\": " << eventToMicroseconds(counter.timestamp) << ",\n";
         out << "      \"pid\": " << counter_pid << ",\n";
         out << "      \"tid\": " << name_to_tid[counter.counter_name] << ",\n";
         out << "      \"args\": {\n";
-        out << "        \"" << counter.counter_name << "\": " << std::fixed << std::setprecision(2) << counter.value;
+        out << "        \"" << escapeJson(counter.counter_name) << "\": " << std::fixed << std::setprecision(2) << counter.value;
         
         // Add unit if present
         if (!counter.unit.empty()) {
-            out << ",\n        \"unit\": \"" << counter.unit << "\"";
+            out << ",\n        \"unit\": \"" << escapeJson(counter.unit) << "\"";
         }
         
         out << "\n      }\n";
@@ -339,7 +366,7 @@ void PerfettoExporter::writeEventArgs(std::ostream& out, const TraceEvent& event
     // Export metadata if present
     if (!event.metadata.empty()) {
         for (const auto& [key, value] : event.metadata) {
-            out << ",\n        \"" << key << "\": \"" << value << "\"";
+            out << ",\n        \"" << escapeJson(key) << "\": \"" << escapeJson(value) << "\"";
         }
     }
     

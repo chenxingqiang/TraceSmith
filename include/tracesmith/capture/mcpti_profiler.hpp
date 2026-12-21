@@ -51,6 +51,7 @@ public:
     void setEventCallback(EventCallback callback) override;
     
     uint64_t eventsCaptured() const override { return events_captured_; }
+    // Records dropped by MCPTI plus events rejected by the local queue.
     uint64_t eventsDropped() const override { return events_dropped_; }
 
 #ifdef TRACESMITH_ENABLE_MACA
@@ -81,15 +82,15 @@ private:
     
     // Activity processing
     void processActivity(MCpti_Activity* record);
-    void processKernelActivity(const MCpti_ActivityKernel4* kernel);
-    void processMemcpyActivity(const MCpti_ActivityMemcpy* memcpy);
-    void processMemsetActivity(const MCpti_ActivityMemset* memset);
+    void processKernelActivity(const MCpti_ActivityKernel8* kernel);
+    void processMemcpyActivity(const MCpti_ActivityMemcpy5* memcpy);
+    void processMemsetActivity(const MCpti_ActivityMemset4* memset);
     void processSyncActivity(const MCpti_ActivitySynchronization* sync);
     
     // Event creation helpers
-    TraceEvent createKernelEvent(const MCpti_ActivityKernel4* kernel);
-    TraceEvent createMemcpyEvent(const MCpti_ActivityMemcpy* memcpy);
-    TraceEvent createMemsetEvent(const MCpti_ActivityMemset* memset);
+    TraceEvent createKernelEvent(const MCpti_ActivityKernel8* kernel);
+    TraceEvent createMemcpyEvent(const MCpti_ActivityMemcpy5* memcpy);
+    TraceEvent createMemsetEvent(const MCpti_ActivityMemset4* memset);
     TraceEvent createSyncEvent(const MCpti_ActivitySynchronization* sync);
     
     // Thread-safe event storage
@@ -126,9 +127,11 @@ private:
     std::mutex events_mutex_;
     EventCallback callback_;
     
-    // Statistics
-    uint64_t events_captured_;
-    uint64_t events_dropped_;
+    // Statistics (updated from MCPTI callback threads)
+    std::atomic<uint64_t> events_captured_;
+    std::atomic<uint64_t> events_dropped_;
+    // Set when a callback or shutdown step fails; reported by stopCapture().
+    std::atomic<bool> activity_error_{false};
     
     // Correlation ID counter
     std::atomic<uint64_t> correlation_counter_;
